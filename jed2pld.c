@@ -64,7 +64,7 @@ enum output_format
     FORMAT_CUPL,
 };
 
-static int alternate, silent, announced;
+static int alternate, silent, announced, strict;
 static unsigned warnings;
 static enum output_format output_format;
 static const char *pin_file; /* --pins: names that replace the file's labels */
@@ -78,6 +78,14 @@ void report_warning(FILE *err, const char *format, ...)
     va_start(args, format);
     vfprintf(err, format, args);
     va_end(args);
+}
+
+static int reject_warnings(void)
+{
+    if (!strict || !warnings)
+        return 0;
+    fputs("Strict mode rejects conversion warnings.\n", errors);
+    return 1;
 }
 
 void announce_output(void)
@@ -277,14 +285,14 @@ static void assign_pin_labels(struct jedec *j, const char *device, const char *p
         char *word = j->label_words[i], *colon = strrchr(word, ':');
         int pin = colon ? atoi(colon + 1) : 0;
         if (pin <= 0 || pin > (int)pins || pin >= MAX_PINS || colon == word) {
-            fprintf(errors, "W0401: Missing/invalid pin number for label '%s' in file '%s'.\n", word, path);
+            report_warning(errors, "W0401: Missing/invalid pin number for label '%s' in file '%s'.\n", word, path);
         } else if (j->label[pin][0]) {
-            fprintf(errors, "W0403: More than one label assigned to pin %d in file '%s'.\n", pin, path);
+            report_warning(errors, "W0403: More than one label assigned to pin %d in file '%s'.\n", pin, path);
         } else {
             copy_substring(j->label[pin], MAX_LABEL, word, colon);
             continue;
         }
-        fputs("W0402: Default labels will be used for equations.\n", errors);
+        report_warning(errors, "W0402: Default labels will be used for equations.\n");
         return;
     }
 }
@@ -575,6 +583,60 @@ static int verify_checksums(const struct jedec *j, const char *buf, size_t lengt
     return 1;
 }
 
+static int strict_field(const char *p, const char *end)
+{
+    if (!strict)
+        return 1;
+    while (p < end && isspace((unsigned char)*p))
+        p++;
+    while (end > p && isspace((unsigned char)end[-1]))
+        end--;
+    if (p == end)
+        return 1;
+    if (*p == 'F')
+        return end - p == 2 && (p[1] == '0' || p[1] == '1');
+    if (*p == 'Q' && end - p >= 2 && (p[1] == 'F' || p[1] == 'P')) {
+        p += 2;
+        if (p == end || !isdigit((unsigned char)*p))
+            return 0;
+        while (p < end && isdigit((unsigned char)*p))
+            p++;
+        return p == end;
+    }
+    if (*p == 'L') {
+        p++;
+        if (p == end || !isdigit((unsigned char)*p))
+            return 0;
+        while (p < end && isdigit((unsigned char)*p))
+            p++;
+        if (p == end || !isspace((unsigned char)*p))
+            return 0;
+        int bits = 0;
+        while (p < end) {
+            if (*p == '0' || *p == '1')
+                bits = 1;
+            else if (!isspace((unsigned char)*p))
+                return 0;
+            p++;
+        }
+        return bits;
+    }
+    return 1;
+}
+
+static int strict_framing(const char *buf, size_t length)
+{
+    if (!strict)
+        return 1;
+    const char *stx = memchr(buf, '\002', length), *etx = memchr(buf, '\003', length);
+    if (!stx || !etx || etx <= stx || memchr(stx + 1, '\002', (size_t)(buf + length - stx - 1)) ||
+        memchr(etx + 1, '\003', (size_t)(buf + length - etx - 1))) {
+        fputs("Strict mode requires one STX followed by one ETX.\n", errors);
+        return 0;
+    }
+    return 1;
+}
+
 /* Read the fields after the header. Report the first fault and stop: QF/QP are checked as they are read, not after the
  * whole file. */
 static int parse_fields(struct jedec *j, const char *buf, size_t length, const char *device, const char *path)
@@ -594,6 +656,10 @@ static int parse_fields(struct jedec *j, const char *buf, size_t length, const c
         while (q < star && isspace((unsigned char)*q))
             q++;
         const char *field = q;
+        if (!strict_field(q, star)) {
+            fputs("Malformed JEDEC field in strict mode.\n", errors);
+            return 0;
+        }
         if (*q == 'N' && starts_with_ignore_case(q, "NOTE") && isspace((unsigned char)q[4])) {
             /* "NOTE <word> labels...": only the first letter must be upper case;
              * the word must start with PIN or NODE and is skipped whole, so
@@ -662,7 +728,7 @@ static int parse_fields(struct jedec *j, const char *buf, size_t length, const c
                     if (cursor < ~0u)
                         cursor++;
                 } else if (!isspace((unsigned char)*q))
-                    fprintf(errors, "W0407: Illegal character '%c' in JEDEC fusemap ignored.\n", *q);
+                    report_warning(errors, "W0407: Illegal character '%c' in JEDEC fusemap ignored.\n", *q);
             if (cursor > j->max_written)
                 j->max_written = cursor;
             /* Reported as soon as the field is read, against QF if it has been
@@ -742,6 +808,7 @@ enum
     OPT_PINS,
     OPT_HELP,
     OPT_VERSION,
+    OPT_STRICT,
 };
 
 /* Long options. The DOS tool knew none, so they are only recognised as "--"
@@ -754,12 +821,16 @@ static const struct long_option
 } long_options[] = {
     {"alternate", 'a', 0}, {"silent", 's', 0},     {"device", 'd', 1},
     {"output", 'o', 1},    {"error-file", 'e', 1}, {"format", OPT_FORMAT, 1},
+    {"strict", OPT_STRICT, 0},
     {"pins", OPT_PINS, 1}, {"help", OPT_HELP, 0},  {"version", OPT_VERSION, 0},
 };
 
 static void set_option(struct options *opt, int code, const char *value)
 {
     switch (code) {
+    case OPT_STRICT:
+        strict = 1;
+        break;
     case 'a':
         alternate = 1;
         break;
@@ -902,6 +973,8 @@ static const struct decoder *load_fuse_map(struct jedec *j, char device[80], con
                                            const char *device_arg, const char *path)
 {
     const struct decoder *decoder = NULL;
+    if (!strict_framing(buf, length))
+        return NULL;
     scan_device(j, buf, length);
     if (device_arg)
         snprintf(j->device, sizeof(j->device), "%s", device_arg);
@@ -938,7 +1011,7 @@ static const struct decoder *load_fuse_map(struct jedec *j, char device[80], con
     assign_pin_labels(j, device, path);
     if (pin_file && !read_pin_file(j, device, pin_file))
         return NULL;
-    return decoder;
+    return reject_warnings() ? NULL : decoder;
 }
 
 /* Decode the fuse map and write the design as equations to OUT. */
@@ -955,7 +1028,7 @@ static int write_design(FILE *out, const struct conversion *c, const struct deco
     else if (ok)
         opal_write(out, d, input_path, alternate);
     free(d);
-    return ok;
+    return reject_warnings() ? 0 : ok;
 }
 
 /* Write the equations to a temporary file and move it into place once it is
@@ -1040,6 +1113,7 @@ static void usage(void)
                              "    -e errfile   Specify the error log file for error messages.\n"
                              "    -o outfile   Specify the output file.\n"
                              "    -s           Shut off diagnostic messages.\n"
+                             "    --strict     Reject warnings and malformed JEDEC fields.\n"
                              "    --pins file  Name pins from file, as name:pin entries.\n"
                              "    --format=cupl|opal\n"
                              "                 Write a WinCUPL source file (default) or OPAL equations.\n"
