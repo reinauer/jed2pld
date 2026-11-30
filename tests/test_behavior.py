@@ -63,6 +63,23 @@ def main():
         result, _ = run(work, 'galepbad', 'QF2194*QP20*F1*L0 1*', device='GALEP Jedec-File\r\nzzz9')
         check('GALEP banner without a device is still E1804', 'E1804' in result.stderr)
 
+        for alias, canonical, count in (
+            ('ATF16V8B', 'GAL16V8', 2194),
+            ('ATF20V8B', 'GAL20V8', 2706),
+            ('ATF22V10C', 'GAL22V10', 5892),
+            ('ATF20RA10', 'GAL20RA10', 3274),
+        ):
+            for override in (False, True):
+                args = ('-d', alias.lower()) if override else ()
+                result, eqn = run(work, f'atf{count}{override}',
+                                  f'QF{count}*F1*L0 1*', *args,
+                                  device='unknown' if override else alias)
+                check(f'{alias} {"override" if override else "header"}',
+                      result.returncode == 0 and canonical in (eqn or ''))
+        result, _ = run(work, 'atfunknown', 'QF5892*F1*L0 1*',
+                        '-d', 'ATF22V100')
+        check('unknown ATF family is rejected', result.returncode == 2)
+
         # PALCE16V8 uses the GAL16V8 layout.
         result, eqn = run(work, 'palce', 'QF2194*QP20*F1*L0 1*', device='PALCE16V8')
         check('PALCE16V8 is decoded as GAL16V8',

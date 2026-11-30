@@ -343,7 +343,8 @@ static void scan_device(struct jedec *j, const char *buf, size_t length)
         if (!isalpha((unsigned char)*p))
             continue;
         if (!starts_with_ignore_case(p, "PAL") && !starts_with_ignore_case(p, "GAL") &&
-            !starts_with_ignore_case(p, "MAPL") && !starts_with_ignore_case(p, "PLA"))
+            !starts_with_ignore_case(p, "MAPL") && !starts_with_ignore_case(p, "PLA") &&
+            !starts_with_ignore_case(p, "ATF"))
             continue;
         q = p;
         while (q < first_star && (isalnum((unsigned char)*q) || *q == '_'))
@@ -409,6 +410,18 @@ static int canonicalize_device_name(char device[80], int automatic)
         "20V8QSV", "20V8QS", "20V8AV", "20V8A", "20V8V", "20V8",    "20X10",   "20X4",    "20X8",    "22CV10V",
         "22CV10",  "22V10V", "22V10",  "6001V", "6001",  "MAPL128", "MAPL144", "MAPL244", "MAPL268",
     };
+    /* ATF parts use the compatible GAL layout, including its signature. */
+    static const char *const atf[] = {"16V8", "20V8", "22V10", "20RA10"};
+    if (starts_with_ignore_case(device, "ATF")) {
+        for (size_t i = 0; i < sizeof(atf) / sizeof(atf[0]); i++) {
+            size_t n = strlen(atf[i]);
+            if (!strncmp(device + 3, atf[i], n) && !isdigit((unsigned char)device[3 + n])) {
+                snprintf(device, 80, "%s%s", i >= 2 ? "G" : "GAL", atf[i]);
+                return 1;
+            }
+        }
+        return 0;
+    }
     char raw[80];
     snprintf(raw, sizeof(raw), "%s", device);
     /* The header scanner consumes only one package/speed suffix. */

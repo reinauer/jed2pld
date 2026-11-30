@@ -193,6 +193,9 @@ The converter supports 80 device layouts across these families:
 | MAPL | MAPL128, MAPL144 |
 
 Device names are case-insensitive. `G22V10` is an alias for `GAL22V10`.
+Compatible ATF16V8, ATF20V8, ATF22V10, and ATF20RA10 names (including
+speed and revision suffixes) select their GAL layouts, in headers and with
+`-d`.
 Choose the correct package variant, since pin assignments differ. PAL22V10
 and GAL22V10 are separate device selections.
 
