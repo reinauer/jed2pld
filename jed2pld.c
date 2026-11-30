@@ -637,6 +637,106 @@ static int strict_framing(const char *buf, size_t length)
     return 1;
 }
 
+/* Read a complete numeric metadata field without interpreting note text.
+ * Conflicting or malformed copies cannot be used to infer a device. */
+static int metadata_number(const char *buf, size_t length, const char *tag, unsigned *value)
+{
+    const char *end = buf + length, *p = memchr(buf, '*', length);
+    int found = 0;
+    while (p && ++p < end) {
+        const char *star = memchr(p, '*', (size_t)(end - p));
+        if (!star)
+            break;
+        while (p < star && isspace((unsigned char)*p))
+            p++;
+        if (star - p >= 2 && !strncasecmp(p, tag, 2)) {
+            unsigned number;
+            char *after;
+            if (!isdigit((unsigned char)p[2]) || !parse_unsigned(p + 2, &after, &number))
+                return -1;
+            while (after < star && isspace((unsigned char)*after))
+                after++;
+            if (after != star || (found && number != *value))
+                return -1;
+            *value = number;
+            found = 1;
+        }
+        p = star;
+    }
+    return found;
+}
+
+static int matches_metadata(const char *device, unsigned count, unsigned pins)
+{
+    char key[80];
+    const struct geometry *g = find_geometry(device);
+    return g && (!pins || pins == g->pins) && qf_is_valid(geometry_key(device, key), g, count);
+}
+
+/* Prefer a header part that fits QF/QP. PAL-to-GAL conversion headers often
+ * mention both the new GAL and the original PAL. Bare part numbers are
+ * accepted only as a complete token at the start of a header line. */
+static int detect_from_metadata(char device[80], const char *buf, size_t length)
+{
+    unsigned count = 0, pins = 0;
+    if (metadata_number(buf, length, "QF", &count) != 1)
+        return 0;
+    if (metadata_number(buf, length, "QP", &pins) < 0)
+        return 0;
+    if (*device && matches_metadata(device, count, pins))
+        return 0;
+    const char *end = memchr(buf, '*', length);
+    if (!end)
+        return 0;
+    for (const char *p = buf; p < end;) {
+        if (!isalnum((unsigned char)*p)) {
+            p++;
+            continue;
+        }
+        const char *start = p;
+        while (p < end && (isalnum((unsigned char)*p) || *p == '_'))
+            p++;
+        char candidate[80];
+        copy_substring(candidate, sizeof(candidate), start, p);
+        for (char *c = candidate; *c; c++)
+            *c = (char)toupper((unsigned char)*c);
+        int bare = isdigit((unsigned char)*candidate);
+        if (bare) {
+            const char *line = start;
+            while (line > buf && (line[-1] == ' ' || line[-1] == '\t'))
+                line--;
+            if (line > buf && line[-1] != '\n' && line[-1] != '\r' && line[-1] != '\002')
+                continue;
+            int known = 0;
+            for (size_t i = 0; i < sizeof(geometries) / sizeof(geometries[0]); i++)
+                known |= !strcmp(candidate, geometries[i].name);
+            if (!known)
+                continue;
+        } else if (strncmp(candidate, "PAL", 3) && strncmp(candidate, "GAL", 3) &&
+                   !(candidate[0] == 'G' && isdigit((unsigned char)candidate[1])))
+            continue;
+        if (canonicalize_device_name(candidate, 1) && matches_metadata(candidate, count, pins)) {
+            strcpy(device, candidate);
+            return 1;
+        }
+    }
+    /* These counts identify GAL families. PAL counts such as 2048 and 2560
+     * are shared by incompatible devices and must never select a layout. */
+    const char *inferred = NULL;
+    if (count == 2194 && (!pins || pins == 20))
+        inferred = "GAL16V8";
+    else if (count == 2706 && (!pins || pins == 24 || pins == 28))
+        inferred = pins == 28 ? "GAL20V8V" : "GAL20V8";
+    else if (count == 5892 && (!pins || pins == 24 || pins == 28))
+        inferred = pins == 28 ? "G22V10V" : "G22V10";
+    else if ((count == 3274 || count == 3290) && (!pins || pins == 24))
+        inferred = "G20RA10";
+    if (!inferred)
+        return 0;
+    strcpy(device, inferred);
+    return 1;
+}
+
 /* Read the fields after the header. Report the first fault and stop: QF/QP are checked as they are read, not after the
  * whole file. */
 static int parse_fields(struct jedec *j, const char *buf, size_t length, const char *device, const char *path)
@@ -978,14 +1078,20 @@ static const struct decoder *load_fuse_map(struct jedec *j, char device[80], con
     scan_device(j, buf, length);
     if (device_arg)
         snprintf(j->device, sizeof(j->device), "%s", device_arg);
-    if (!*j->device) {
-        fprintf(errors, "E1804: Device name not found in file %s.\n", path);
-        return NULL;
-    }
     snprintf(device, 80, "%s", j->device);
     for (char *c = device; *c; c++)
         *c = (char)toupper((unsigned char)*c);
     int known_device = canonicalize_device_name(device, device_arg == NULL);
+    if (!device_arg && detect_from_metadata(device, buf, length)) {
+        if (known_device)
+            report_warning(errors, "Warning: using %s from JEDEC metadata instead of header name %s.\n",
+                    device, j->device);
+        known_device = 1;
+    }
+    if (!*device) {
+        fprintf(errors, "E1804: Device name not found in file %s.\n", path);
+        return NULL;
+    }
     /* An unknown name in the file header is "not found" (E1804); a known device
      * that cannot be decoded, or any unknown -d name, is E0004. This is
      * checked before QF and QP are read. */
