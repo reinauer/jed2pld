@@ -327,15 +327,19 @@ static int read_pin_file(struct jedec *j, const char *device, const char *path)
     return ok;
 }
 
+static int canonicalize_device_name(char device[80], int automatic);
+
 /* Find the device name in the header (the text before the first '*'). */
 static void scan_device(struct jedec *j, const char *buf, size_t length)
 {
     const char *p, *first_star = memchr(buf, '*', length);
+    const char *first = NULL, *first_end = NULL;
     memset(j, 0, sizeof(*j));
     if (!first_star)
         return;
     for (p = buf; p < first_star; p++) {
         const char *q;
+        char candidate[80];
         if (!isalpha((unsigned char)*p))
             continue;
         if (!starts_with_ignore_case(p, "PAL") && !starts_with_ignore_case(p, "GAL") &&
@@ -348,7 +352,23 @@ static void scan_device(struct jedec *j, const char *buf, size_t length)
          * keep scanning in that case. */
         if (q - p <= (starts_with_ignore_case(p, "MAPL") ? 4 : 3))
             continue;
-        copy_substring(j->device, sizeof(j->device), p, q);
+        /* Words such as "GALEP" in a "GALEP Jedec-File" banner share the
+         * prefix; prefer the first word that names a known device. */
+        copy_substring(candidate, sizeof(candidate), p, q);
+        for (char *c = candidate; *c; c++)
+            *c = (char)toupper((unsigned char)*c);
+        if (canonicalize_device_name(candidate, 1)) {
+            copy_substring(j->device, sizeof(j->device), p, q);
+            return;
+        }
+        if (!first) {
+            first     = p;
+            first_end = q;
+        }
+    }
+    /* No known device: report the first candidate as before. */
+    if (first) {
+        copy_substring(j->device, sizeof(j->device), first, first_end);
         return;
     }
     /* CUPL headers name the part on a "Device  g22v10" line. Use it only when no

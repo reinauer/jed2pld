@@ -54,6 +54,15 @@ def main():
         result, _ = run(work, 'cuplbad', 'QF2048*F0*L0 0*', device='CUPL\r\nDevice zzz9')
         check('unknown CUPL device is E1804', 'E1804' in result.stderr)
 
+        # GALEP exports start with a "GALEP Jedec-File" banner; the device
+        # name on the following line must win over the "GALEP" word.
+        result, eqn = run(work, 'galep', 'QF2194*QP20*F1*L0 1*',
+                          device='GALEP Jedec-File CONITEC Datensysteme GmbH\r\nGAL16V8B\r\nVersion: 1.2')
+        check('GALEP banner does not hide the GAL16V8B device name',
+              result.returncode == 0 and 'GAL16V8' in (eqn or ''))
+        result, _ = run(work, 'galepbad', 'QF2194*QP20*F1*L0 1*', device='GALEP Jedec-File\r\nzzz9')
+        check('GALEP banner without a device is still E1804', 'E1804' in result.stderr)
+
         # PALCE16V8 uses the GAL16V8 layout.
         result, eqn = run(work, 'palce', 'QF2194*QP20*F1*L0 1*', device='PALCE16V8')
         check('PALCE16V8 is decoded as GAL16V8',
