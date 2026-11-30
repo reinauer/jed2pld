@@ -122,6 +122,25 @@ def main():
         check('galette rejects unrepresentable simple feedback',
               result.returncode == 2 and 'simple-mode' in result.stderr)
 
+        # Outside registered mode a GAL16V8's pin 11 is an ordinary input:
+        # o19 = pin 11, complex mode (fuse 30 is pin 11's true literal).
+        p11 = ('QF2194*QP20*F0*L0 ' + '1' * 32 + '*L32 ' + '1' * 30 + '01*'
+               'L2048 1*L2120 11111111*L2128 11*L2192 11*')
+        result, eqn = run(work, 'pin11', p11, device='GAL16V8')
+        check('complex-mode pin 11 is an active-high input',
+              result.returncode == 0 and 'i11=11' in (eqn or '') and
+              'o19 = i11' in (eqn or '') and '/i11' not in (eqn or ''))
+        (work / 'pin11.txt').write_text('A:11\n')
+        result, eqn = run(work, 'pin11', p11, '--pins', 'pin11.txt', device='GAL16V8')
+        check('complex-mode pin 11 keeps the polarity of its label',
+              result.returncode == 0 and 'A=11' in (eqn or '') and '/A' not in (eqn or ''))
+        # In registered mode pin 11 is /OE, whatever its label says.
+        (work / 'oe.txt').write_text('EN:11\n')
+        result, eqn = run(work, 'regoe', 'QF2194*QP20*F0*L0 ' + '1' * 32 + '*L2192 01*',
+                          '--pins', 'oe.txt', device='GAL16V8')
+        check('registered-mode pin 11 is active low',
+              result.returncode == 0 and '/EN=11' in (eqn or ''))
+
         # PALCE16V8 uses the GAL16V8 layout.
         result, eqn = run(work, 'palce', 'QF2194*QP20*F1*L0 1*', device='PALCE16V8')
         check('PALCE16V8 is decoded as GAL16V8',

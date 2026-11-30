@@ -176,8 +176,9 @@ static void v8_name_pins(struct gal *g)
     }
     if (!g->used[g->clk])
         strcpy(g->names[g->clk], named_controls ? "CLK" : "nc1");
+    /* Outside registered mode pin 11 (13) is an ordinary input. */
     if (g->used[g->oe])
-        snprintf(g->names[g->oe], MAX_LABEL, "/i%d", g->oe);
+        snprintf(g->names[g->oe], MAX_LABEL, "i%d", g->oe);
     else
         snprintf(g->names[g->oe], MAX_LABEL, named_controls ? "/OE" : "/nc%d", g->oe);
     if (g->plcc && !g->any_registered) {
@@ -205,8 +206,9 @@ static int v8_apply_labels(struct gal *g, const struct conversion *conv)
     for (int p = 1; p <= g->pins; p++)
         if (conv->labels[p][0])
             snprintf(g->names[p], MAX_LABEL, "%s", conv->labels[p]);
-    /* The output enable pin is active low whatever its label says. */
-    if (conv->labels[g->oe][0] && !label_is_inverted(g->names[g->oe])) {
+    /* In registered mode the output enable pin is active low whatever its
+     * label says; in the other modes it is an input like any other. */
+    if (g->mode == V8_REGISTERED && conv->labels[g->oe][0] && !label_is_inverted(g->names[g->oe])) {
         label_t name;
         snprintf(name, sizeof(name), "/%.78s", g->names[g->oe]);
         strcpy(g->names[g->oe], name);
