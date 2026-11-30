@@ -17,6 +17,11 @@ make
 This produces the `jed2pld` executable. Device tables are built in, so no
 additional library files are needed when running it.
 
+The version banner includes the short Git revision and compile date, for
+example `V1.0-abc1234 [Nov 30 2026]`. Builds outside a Git checkout use
+`unknown` for the revision; set `GIT_HASH` when building a source archive
+to supply its revision explicitly.
+
 To select a compiler or change compiler flags:
 
 ```sh

@@ -33,6 +33,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Build and test
         run: make test CC=${{ matrix.compiler }} CFLAGS='-O2 -Wall -Wextra -Werror -std=c11'
+      - name: Verify version revision
+        run: ./jed2pld --version | grep -F -- "-$(git rev-parse --short HEAD) ["
       - name: Package binary
         run: tar -czf jed2pld.tar.gz jed2pld README.md
       - uses: actions/upload-artifact@v7
@@ -52,12 +54,16 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            git
             make
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
       - name: Build and test
         shell: msys2 {0}
         run: make test CC=gcc PYTHON=python EXEEXT=.exe CFLAGS='-O2 -Wall -Wextra -Werror -std=c11'
+      - name: Verify version revision
+        shell: msys2 {0}
+        run: ./jed2pld.exe --version | grep -F -- "-$(git rev-parse --short HEAD) ["
       - uses: actions/upload-artifact@v7
         with:
           name: jed2pld-windows-x64
