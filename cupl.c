@@ -373,7 +373,7 @@ static void warn_simple_feedback(const struct cupl *c, FILE *err)
     }
     if (any) {
         fputs(" */\n\n", c->out);
-        fprintf(err, "Warning: simple-mode outputs that the logic reads back become inputs in CUPL.\n");
+        report_warning(err, "Warning: simple-mode outputs that the logic reads back become inputs in CUPL.\n");
     }
 }
 

@@ -70,6 +70,36 @@ class ConversionTests(unittest.TestCase):
         self.input.write_bytes(VALID.replace(b'L0 0*', b'L0 0*C0000*'))
         self.assertEqual(self.run_converter().returncode, 0)
 
+    def test_strict_validation(self):
+        self.assertEqual(self.run_converter('--strict').returncode, 0)
+        for data in (
+            VALID.replace(b'F0', b'F2'),
+            VALID[:-4] + b'FFFF',
+            VALID.replace(b'L0 0*', b'L0 0*CFFFF*'),
+            VALID.replace(b'QF2048', b'QF2048junk'),
+            VALID.replace(b'L0 0', b'L0 0x'),
+            VALID.replace(b'L0 0', b'L0 0*NOTE PINS bad'),
+            VALID.replace(b'\x02', b''),
+            VALID.replace(b'\x030000', b''),
+        ):
+            with self.subTest(data=data):
+                self.input.write_bytes(data)
+                self.assertEqual(self.run_converter().returncode, 0)
+                self.output.write_bytes(PREVIOUS)
+                result = self.run_converter('--strict')
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(self.output.read_bytes(), PREVIOUS)
+        # A warning raised by the output backend also prevents publication.
+        self.input.write_bytes(b'\x02GAL16V8*QF2194*F1*L2193 0*L2120 0*L0 ' +
+                               b'1' * 6 + b'0' + b'1' * 25 + b'*\x030000')
+        result = self.run_converter('--format=cupl')
+        self.assertIn(b'Warning:', result.stderr)
+        dest = self.work / 'input.pld'
+        dest.write_bytes(PREVIOUS)
+        result = self.run_converter('--strict', '--format=cupl')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(dest.read_bytes(), PREVIOUS)
+
     def test_success_replaces_existing_equations(self):
         self.output.write_bytes(PREVIOUS)
         result = self.run_converter()
