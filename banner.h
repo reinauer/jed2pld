@@ -6,8 +6,13 @@
 #define JED2PLD_VERSION "dev"
 #endif
 
+#ifndef JED2PLD_GIT_HASH
+#define JED2PLD_GIT_HASH "unknown"
+#endif
+
 #define JED2PLD_BANNER(prefix)                                                                           \
-    prefix "JED2PLD -- JEDEC fuse map to PLD source disassembler (Version " JED2PLD_VERSION ")\n" prefix \
+    prefix "JED2PLD -- JEDEC fuse map to PLD source disassembler (Version " JED2PLD_VERSION "-"             \
+        JED2PLD_GIT_HASH " [" __DATE__ "])\n" prefix                                                     \
            "Copyright (c) the JED2PLD team, 2026\n"
 
 #endif
