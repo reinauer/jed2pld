@@ -366,13 +366,9 @@ static void scan_device(struct jedec *j, const char *buf, size_t length)
             first_end = q;
         }
     }
-    /* No known device: report the first candidate as before. */
-    if (first) {
-        copy_substring(j->device, sizeof(j->device), first, first_end);
-        return;
-    }
-    /* CUPL headers name the part on a "Device  g22v10" line. Use it only when no
-     * PAL/GAL/MAPL word was found. */
+    /* CUPL headers name the part on a "Device  g22v10" line. Use it when no
+     * PAL/GAL/MAPL word names a known device; a word such as "galre" in
+     * "Designer galre" must not win over it. */
     for (p = buf; p + 6 < first_star; p++) {
         const char *q;
         if (!starts_with_ignore_case(p, "Device") || (p > buf && isalnum((unsigned char)p[-1])) ||
@@ -383,10 +379,15 @@ static void scan_device(struct jedec *j, const char *buf, size_t length)
         p = q;
         while (q < first_star && (isalnum((unsigned char)*q) || *q == '_'))
             q++;
-        if (q > p)
+        if (q > p) {
             copy_substring(j->device, sizeof(j->device), p, q);
-        return;
+            return;
+        }
+        break;
     }
+    /* No known device: report the first candidate as before. */
+    if (first)
+        copy_substring(j->device, sizeof(j->device), first, first_end);
 }
 
 static const char *device_library_key(const char *d)

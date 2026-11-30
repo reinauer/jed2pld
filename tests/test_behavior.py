@@ -63,6 +63,14 @@ def main():
         result, _ = run(work, 'galepbad', 'QF2194*QP20*F1*L0 1*', device='GALEP Jedec-File\r\nzzz9')
         check('GALEP banner without a device is still E1804', 'E1804' in result.stderr)
 
+        # A CUPL header whose other fields hold a GAL-like word ("Designer
+        # galre") is still read from its Device line.
+        result, eqn = run(work, 'cuplgalre', 'QF2194*QP20*F1*L0 1*',
+                          device='LinCUPL 6.0\r\nDevice          g16v8ms  Library DLIB-h-40-3\r\n'
+                                 'Designer        galre')
+        check('CUPL Device line wins over an unknown GAL-like word',
+              result.returncode == 0 and 'GAL16V8' in (eqn or ''))
+
         # PALCE16V8 uses the GAL16V8 layout.
         result, eqn = run(work, 'palce', 'QF2194*QP20*F1*L0 1*', device='PALCE16V8')
         check('PALCE16V8 is decoded as GAL16V8',
