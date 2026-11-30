@@ -112,6 +112,16 @@ node numbers.
 An output's `.oe` equation controls its output enable. `gnd` and `vcc` represent
 constant false and true. Output files use LF line endings on Unix and CRLF on Windows.
 
+## JEDEC checksums
+
+When present, the `C` fuse checksum and the transmission checksum after ETX
+are checked before output is written. Mismatches produce warnings so archived
+dumps with edited headers or line endings remain inspectable. Malformed or
+conflicting checksum fields are errors. Omitted checksums are accepted.
+A transmission checksum of `0000` disables that check; `C0000` still validates
+the fuse data. Transmission sums cover the original bytes from STX through
+ETX, including their original line endings.
+
 ## Pin names
 
 Most JEDEC files carry no pin names, so the output uses names such as `i2`
