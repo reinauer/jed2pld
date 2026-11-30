@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <io.h>
@@ -37,7 +38,8 @@ struct jedec
     unsigned char fuse[MAX_FUSES];
     unsigned count;
     unsigned max_written;
-    int had_l, had_qf;
+    int had_l, had_qf, had_checksum;
+    unsigned checksum;
     char device[80];
     label_t label[MAX_PINS];
     char label_words[256][160];
@@ -63,10 +65,20 @@ enum output_format
 };
 
 static int alternate, silent, announced;
+static unsigned warnings;
 static enum output_format output_format;
 static const char *pin_file; /* --pins: names that replace the file's labels */
 static FILE *errors;
 static const char *announce_device, *announce_path;
+
+void report_warning(FILE *err, const char *format, ...)
+{
+    va_list args;
+    warnings++;
+    va_start(args, format);
+    vfprintf(err, format, args);
+    va_end(args);
+}
 
 void announce_output(void)
 {
@@ -502,6 +514,67 @@ static int parse_unsigned(const char *text, char **end, unsigned *result)
     return 1;
 }
 
+/* JEDEC checksums contain exactly four hexadecimal digits. */
+static int parse_checksum(const char *p, const char *end, unsigned *value)
+{
+    while (p < end && isspace((unsigned char)*p))
+        p++;
+    unsigned n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (p == end || !isxdigit((unsigned char)*p))
+            return 0;
+        n = (n << 4) | (unsigned)(isdigit((unsigned char)*p) ? *p - '0' : toupper((unsigned char)*p) - 'A' + 10);
+        p++;
+    }
+    while (p < end && isspace((unsigned char)*p))
+        p++;
+    if (p != end)
+        return 0;
+    *value = n;
+    return 1;
+}
+
+static int verify_checksums(const struct jedec *j, const char *buf, size_t length)
+{
+    unsigned sum = 0;
+    if (j->had_checksum) {
+        for (unsigned i = 0; i < j->count; i++)
+            sum += (unsigned)j->fuse[i] << (i % 8);
+        if ((sum & 0xffff) != j->checksum) {
+            report_warning(errors, "Warning: JEDEC fuse checksum mismatch: expected %04X, calculated %04X.\n",
+                    j->checksum, sum & 0xffff);
+        }
+    }
+    const char *end = buf + length, *etx = memchr(buf, '\003', length);
+    if (!etx)
+        return 1;
+    const char *p = etx + 1;
+    while (p < end && isspace((unsigned char)*p))
+        p++;
+    if (p == end)
+        return 1; /* An omitted transmission checksum is allowed. */
+    unsigned expected;
+    if (!parse_checksum(p, end, &expected)) {
+        fputs("Invalid JEDEC transmission checksum.\n", errors);
+        return 0;
+    }
+    if (!expected)
+        return 1; /* JEDEC defines 0000 as disabling transmission checking. */
+    const char *stx = memchr(buf, '\002', (size_t)(etx - buf));
+    if (!stx) {
+        fputs("Cannot validate JEDEC transmission checksum without STX.\n", errors);
+        return 0;
+    }
+    sum = 0;
+    for (p = stx; p <= etx; p++)
+        sum += (unsigned char)*p;
+    if ((sum & 0xffff) != expected) {
+        report_warning(errors, "Warning: JEDEC transmission checksum mismatch: expected %04X, calculated %04X.\n",
+                expected, sum & 0xffff);
+    }
+    return 1;
+}
+
 /* Read the fields after the header. Report the first fault and stop: QF/QP are checked as they are read, not after the
  * whole file. */
 static int parse_fields(struct jedec *j, const char *buf, size_t length, const char *device, const char *path)
@@ -545,6 +618,15 @@ static int parse_fields(struct jedec *j, const char *buf, size_t length, const c
                 fprintf(errors, "E0406: Incorrect QP value for '%s'. Correct value is %u.\n", key, g ? g->pins : 0);
                 return 0;
             }
+        } else if (*q == 'C') {
+            unsigned checksum;
+            if (!parse_checksum(q + 1, star, &checksum) ||
+                (j->had_checksum && j->checksum != checksum)) {
+                fputs("Invalid or conflicting JEDEC fuse checksum.\n", errors);
+                return 0;
+            }
+            j->checksum = checksum;
+            j->had_checksum = 1;
         } else if (*q == 'F') {
             if (j->had_l) {
                 fputs("E0411: F Field must appear before L Field in JEDEC file.\n", errors);
@@ -851,6 +933,8 @@ static const struct decoder *load_fuse_map(struct jedec *j, char device[80], con
         fprintf(errors, "Invalid JEDEC fuse map: %s\n", path);
         return NULL;
     }
+    if (!verify_checksums(j, buf, length))
+        return NULL;
     assign_pin_labels(j, device, path);
     if (pin_file && !read_pin_file(j, device, pin_file))
         return NULL;

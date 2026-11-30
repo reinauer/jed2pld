@@ -17,6 +17,9 @@
  * configuration is reported before those lines appear. */
 void announce_output(void);
 
+/* Emit and count a recoverable diagnostic. */
+void report_warning(FILE *err, const char *format, ...);
+
 /* Pin and label arrays are sized for the largest supported package. A label
  * holds a pin name of up to 79 characters, with a leading '/' if active low. */
 #define MAX_PINS  128
