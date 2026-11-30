@@ -84,7 +84,7 @@ jed2pld [options] file.jed
 | `-o file` | Write the output to the specified file. |
 | `-s` | Suppress progress messages; warnings and errors are still reported. |
 | `--pins file` | Take pin names from a file; see [Pin names](#pin-names). |
-| `--format=cupl\|opal` | Write a WinCUPL source file (the default) or OPAL equations. |
+| `--format=cupl\|opal\|galette` | Write WinCUPL source (default), OPAL equations, or galette source. |
 | `--strict` | Reject warnings, missing STX/ETX markers, and malformed numeric/fuse fields. |
 | `--help`, `--version` | Show the usage text or the version. |
 
@@ -214,6 +214,32 @@ MAPL devices and the PALs that `cupl.dl` does not include (PAL16C4, PAL16P4,
 PAL16PE8, PAL16RD8, PAL16RM4, PAL12H10, PAL14H8, PAL16H6, PAL18H4, PAL20H10,
 PAL20H2, PAL20H8, and PAL20P10) cannot be written as CUPL; jed2pld reports
 an error for them. Use `--format=opal` for these devices.
+
+## GALasm/galette output
+
+`--format=galette` (also `--format=galasm`) writes `.pld` source for galette:
+
+```sh
+./jed2pld --format=galette -o recovered.pld logic.jed
+galette recovered.pld
+```
+
+This backend supports DIP GAL16V8, GAL20V8, GAL22V10, and GAL20RA10 layouts.
+It emits output polarity, registers, output enables, GAL22V10 shared AR/SP,
+and GAL20RA10 clock/reset/preset controls. Equations stay on single lines so
+that galette can compile the emitted file directly. Physical pins use `P2`,
+`P19`, etc., independently of input labels and their polarity. Printable
+user signatures are preserved; other signatures are recorded in comments.
+Unused fuse states and product-term placement need not be reproduced exactly.
+
+Unsupported devices and simple-mode output feedback that galette cannot
+represent are rejected. Other devices remain available through CUPL or OPAL.
+The dialect is GALasm-compatible; automated recompilation uses galette 0.3.0.
+
+Run `GALETTE=/path/to/galette make test-galette` for compilation round trips
+covering all four families, polarity, feedback, constants, and register
+controls. The tests compile generated text unchanged and compare decoded
+pin equations and signatures. The standard `make test` needs no assembler.
 
 ## Supported devices
 

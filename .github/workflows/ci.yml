@@ -78,3 +78,17 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: make fuzz-sanitize CC=clang
+
+  galette:
+    name: Galette compilation round trips
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - name: Install galette
+        run: cargo install galette --version 0.3.0 --locked
+      - name: Compile generated source and compare equations
+        run: make test-galette CFLAGS='-O2 -Wall -Wextra -Werror -std=c11'
