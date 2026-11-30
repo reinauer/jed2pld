@@ -17,7 +17,7 @@
  * configuration is reported before those lines appear. */
 void announce_output(void);
 
-/* Emit and count a recoverable diagnostic. */
+/* Emit a recoverable diagnostic and count it for --strict. */
 void report_warning(FILE *err, const char *format, ...);
 
 /* Pin and label arrays are sized for the largest supported package. A label

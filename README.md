@@ -67,6 +67,7 @@ jed2pld [options] file.jed
 | `-s` | Suppress progress messages; warnings and errors are still reported. |
 | `--pins file` | Take pin names from a file; see [Pin names](#pin-names). |
 | `--format=cupl\|opal` | Write a WinCUPL source file (the default) or OPAL equations. |
+| `--strict` | Reject warnings, missing STX/ETX markers, and malformed numeric/fuse fields. |
 | `--help`, `--version` | Show the usage text or the version. |
 
 Each short option also has a long form: `--alternate`, `--device`,
@@ -121,6 +122,14 @@ conflicting checksum fields are errors. Omitted checksums are accepted.
 A transmission checksum of `0000` disables that check; `C0000` still validates
 the fuse data. Transmission sums cover the original bytes from STX through
 ETX, including their original line endings.
+
+## Strict conversion
+
+`--strict` treats checksum, parser, and output warnings as failures, including invalid
+pin labels and CUPL simple-mode feedback that cannot be recompiled faithfully.
+It also requires STX/ETX framing and well-formed `QF`, `QP`, `F`, and `L`
+fields. Failed strict conversions preserve existing output files. Without
+this option, historical permissive parsing remains available.
 
 ## Pin names
 
