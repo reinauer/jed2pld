@@ -6,6 +6,7 @@
 #include "cupl.h"
 #include "device_geometry.h"
 #include "gal.h"
+#include "galette.h"
 #include "mapl.h"
 #include "opal.h"
 #include "pal.h"
@@ -62,6 +63,7 @@ enum output_format
 {
     FORMAT_OPAL,
     FORMAT_CUPL,
+    FORMAT_GALETTE,
 };
 
 static int alternate, silent, announced, strict, to_stdout;
@@ -951,6 +953,8 @@ static void set_option(struct options *opt, int code, const char *value)
             opt->format = FORMAT_OPAL;
         else if (!strcasecmp(value, "cupl") || !strcasecmp(value, "pld"))
             opt->format = FORMAT_CUPL;
+        else if (!strcasecmp(value, "galette") || !strcasecmp(value, "galasm"))
+            opt->format = FORMAT_GALETTE;
         else if (!opt->bad_format)
             opt->bad_format = value;
         break;
@@ -1133,6 +1137,8 @@ static int write_design(FILE *out, const struct conversion *c, const struct deco
     }
     if (ok && output_format == FORMAT_CUPL)
         ok = cupl_write(out, c->err, d, input_path);
+    else if (ok && output_format == FORMAT_GALETTE)
+        ok = galette_write(out, c->err, d);
     else if (ok)
         opal_write(out, d, input_path, alternate);
     free(d);
@@ -1260,8 +1266,8 @@ static void usage(void)
                              "    -s           Shut off diagnostic messages.\n"
                              "    --strict     Reject warnings and malformed JEDEC fields.\n"
                              "    --pins file  Name pins from file, as name:pin entries.\n"
-                             "    --format=cupl|opal\n"
-                             "                 Write a WinCUPL source file (default) or OPAL equations.\n"
+                             "    --format=cupl|opal|galette\n"
+                             "                 Write a WinCUPL source file (default) OPAL equations, or galette source.\n"
                              "    --help, --version\n"
                              "                 Show this text or the version.\n\n"
                              "Long forms: --alternate, --device, --error-file, --output, --silent.\n\n"
@@ -1290,7 +1296,7 @@ int main(int argc, char **argv)
     }
     output_format         = opt.format;
     pin_file              = opt.pins;
-    const char *extension = opt.format == FORMAT_CUPL ? ".pld" : ".eqn";
+    const char *extension = opt.format == FORMAT_OPAL ? ".eqn" : ".pld";
     if (opt.input)
         with_default_extension(input_path, sizeof(input_path), opt.input, ".jed");
     to_stdout = opt.output && !strcmp(opt.output, "-");
@@ -1313,7 +1319,7 @@ int main(int argc, char **argv)
         return finish(2);
     }
     if (opt.bad_format) {
-        fprintf(errors, "Unknown output format %s on command line; use opal or cupl.\n", opt.bad_format);
+        fprintf(errors, "Unknown output format %s on command line; use opal, cupl or galette.\n", opt.bad_format);
         return finish(2);
     }
     if (!opt.input) {

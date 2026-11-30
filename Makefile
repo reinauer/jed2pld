@@ -3,8 +3,8 @@ CLANG_FORMAT ?= clang-format
 PYTHON ?= python3
 VERSION ?= V1.0
 CFLAGS ?= -O2 -Wall -Wextra -std=c11
-SOURCES = jed2pld.c design.c output.c opal.c cupl.c pal.c gal.c v10.c mapl.c
-HEADERS = banner.h util.h design.h output.h opal.h cupl.h device_geometry.h pal.h gal.h v10.h mapl.h
+SOURCES = jed2pld.c design.c output.c opal.c cupl.c galette.c pal.c gal.c v10.c mapl.c
+HEADERS = banner.h util.h design.h output.h opal.h cupl.h galette.h device_geometry.h pal.h gal.h v10.h mapl.h
 ifeq ($(OS),Windows_NT)
 EXEEXT ?= .exe
 endif
@@ -30,3 +30,8 @@ fuzz-sanitize:
 	CC="$(CC)" $(PYTHON) tests/fuzz_sanitize.py
 
 .PHONY: all clean format test fuzz-sanitize
+
+test-galette: $(PROGRAM)
+	$(PYTHON) tests/galette_roundtrip.py
+
+.PHONY: test-galette
