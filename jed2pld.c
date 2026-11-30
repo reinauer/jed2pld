@@ -64,7 +64,7 @@ enum output_format
     FORMAT_CUPL,
 };
 
-static int alternate, silent, announced, strict;
+static int alternate, silent, announced, strict, to_stdout;
 static unsigned warnings;
 static enum output_format output_format;
 static const char *pin_file; /* --pins: names that replace the file's labels */
@@ -94,7 +94,7 @@ void announce_output(void)
         return;
     announced = 1;
     if (!silent)
-        printf("Device name    : %s\n%s : %s\n", announce_device,
+        fprintf(to_stdout ? stderr : stdout, "Device name    : %s\n%s : %s\n", announce_device,
                output_format == FORMAT_CUPL ? "Output file   " : "Equations file", announce_path);
 }
 
@@ -1015,7 +1015,8 @@ static void parse_command_line(int argc, char **argv, struct options *opt)
             set_option(opt, letter, NULL);
         else if (letter == 'd' || letter == 'o' || letter == 'e') {
             if (!*value) {
-                if (i + 1 == argc || argv[i + 1][0] == '-') {
+                if (i + 1 == argc || (argv[i + 1][0] == '-' &&
+                    !(letter == 'o' && !strcmp(argv[i + 1], "-")))) {
                     snprintf(opt->missing, sizeof(opt->missing), "-%c", letter);
                     return;
                 }
@@ -1048,7 +1049,8 @@ static int open_error_log(const char *path, const char *input_path, const char *
         fprintf(stderr, "Cannot write error file %s: %s\n", path, strerror(errno));
         return 2;
     }
-    if (stream_matches_path(log, input_path) || stream_matches_path(log, output_path)) {
+    if (stream_matches_path(log, input_path) || stream_matches_path(log, output_path) ||
+        (to_stdout && stream_matches_path(stdout, path))) {
         fclose(log);
         fprintf(stderr, "Error log must be different from input and output files: %s\n", path);
         return 2;
@@ -1142,6 +1144,43 @@ static int write_design(FILE *out, const struct conversion *c, const struct deco
 static int write_equation_file(const struct jedec *j, const char *device, const struct decoder *decoder,
                                const char *input_path, const char *output_path)
 {
+    if (to_stdout) {
+        if (stream_matches_path(stdout, input_path) ||
+            (pin_file && stream_matches_path(stdout, pin_file))) {
+            fputs("Standard output must differ from input and pin files.\n", errors);
+            return 0;
+        }
+        FILE *spool = tmpfile();
+        if (!spool) {
+            fputs("Could not create output spool.\n", errors);
+            return 0;
+        }
+        announce_device = device_library_key(device);
+        announce_path = "standard output";
+        const struct conversion conversion = {
+            .err = errors, .device = device, .fuses = j->fuse,
+            .count = j->count, .labels = (const label_t *)j->label,
+        };
+        int ok = write_design(spool, &conversion, decoder, input_path);
+        if (ferror(spool) || fflush(spool) || fseek(spool, 0, SEEK_SET))
+            ok = 0;
+        if (ok) {
+            char buffer[8192];
+            size_t n;
+            while ((n = fread(buffer, 1, sizeof(buffer), spool)) != 0)
+                if (fwrite(buffer, 1, n, stdout) != n) {
+                    ok = 0;
+                    break;
+                }
+            if (ferror(spool) || fflush(stdout) || ferror(stdout))
+                ok = 0;
+        }
+        if (fclose(spool))
+            ok = 0;
+        if (!ok)
+            fputs("Could not convert or write standard output.\n", errors);
+        return ok;
+    }
     char temporary_path[1080];
     /* Never replace the input, including through a hard link or symlink. */
     FILE *input       = fopen(input_path, "rb");
@@ -1217,7 +1256,7 @@ static void usage(void)
                              "\t\t     ! = NOT, & = AND, # = OR and $ = XOR\n"
                              "    -d device    Override the device name in JEDEC file (if any).\n"
                              "    -e errfile   Specify the error log file for error messages.\n"
-                             "    -o outfile   Specify the output file.\n"
+                             "    -o outfile   Specify the output file (- for standard output).\n"
                              "    -s           Shut off diagnostic messages.\n"
                              "    --strict     Reject warnings and malformed JEDEC fields.\n"
                              "    --pins file  Name pins from file, as name:pin entries.\n"
@@ -1254,9 +1293,10 @@ int main(int argc, char **argv)
     const char *extension = opt.format == FORMAT_CUPL ? ".pld" : ".eqn";
     if (opt.input)
         with_default_extension(input_path, sizeof(input_path), opt.input, ".jed");
-    if (opt.output)
+    to_stdout = opt.output && !strcmp(opt.output, "-");
+    if (opt.output && !to_stdout)
         with_default_extension(output_path, sizeof(output_path), opt.output, extension);
-    else if (opt.input)
+    else if (opt.input && !to_stdout)
         replace_extension(output_path, sizeof(output_path), input_path, extension);
     errors = stderr;
     if (opt.error) {
@@ -1281,6 +1321,6 @@ int main(int argc, char **argv)
         return finish(2);
     }
     if (!silent)
-        printf("\n" JED2PLD_BANNER("") "\nJEDEC file     : %s\n", input_path);
+        fprintf(to_stdout ? stderr : stdout, "\n" JED2PLD_BANNER("") "\nJEDEC file     : %s\n", input_path);
     return finish(convert(input_path, output_path, opt.device) ? 0 : 2);
 }

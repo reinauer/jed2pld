@@ -100,6 +100,35 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(dest.read_bytes(), PREVIOUS)
 
+    def test_standard_output(self):
+        for args in (('-o', '-'), ('-o-',), ('--output=-',), ('--output', '-')):
+            result = self.run_converter(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b'PAL16L8', result.stdout)
+            self.assertFalse(self.output.exists())
+            self.assertFalse((self.work / '-.eqn').exists())
+        result = subprocess.run([str(EXE), '-o', '-', 'input.jed'],
+                                cwd=self.work, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Device   p16l8;', result.stdout)
+        self.assertNotIn(b'JEDEC file     :', result.stdout)
+        self.assertIn(b'JEDEC file     :', result.stderr)
+        self.input.write_bytes(VALID.replace(b'L0 0*', b'L0 0*NOTE PINS bad*'))
+        result = self.run_converter('--strict', '-o', '-')
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b'')
+        self.input.write_bytes(INVALID_CONFIG)
+        result = self.run_converter('-o', '-')
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b'')
+
+    @unittest.skipUnless(Path('/dev/full').exists(), 'requires /dev/full')
+    def test_standard_output_failure(self):
+        with open('/dev/full', 'wb') as full:
+            result = subprocess.run([str(EXE), '-s', '-o', '-', 'input.jed'],
+                                    cwd=self.work, stdout=full, stderr=subprocess.PIPE)
+        self.assertEqual(result.returncode, 2)
+
     def test_success_replaces_existing_equations(self):
         self.output.write_bytes(PREVIOUS)
         result = self.run_converter()
