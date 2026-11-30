@@ -45,8 +45,15 @@ For OPAL equations in `logic.eqn` instead:
 ./jed2pld --format=opal logic.jed
 ```
 
-The device is detected from the JEDEC header. If detection fails, or the header
-contains the wrong device, select it explicitly:
+The device is detected from the JEDEC header, including bare part numbers at
+the start of a line. When a header names several devices, a name matching
+`QF` (fuse count) and `QP` (pin count, when present) is preferred. If no name
+matches, GAL families can be inferred from counts 2194, 2706, 5892, and
+3274/3290. Without `QP`, inference uses the DIP package. Shared PAL counts
+such as 2048 and 2560 are never guessed. A conflicting header produces a
+warning; an explicit `-d` selection is never replaced.
+
+If detection fails, select the device explicitly:
 
 ```sh
 ./jed2pld -d GAL22V10 -o decoded.pld logic.jed
