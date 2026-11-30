@@ -41,6 +41,35 @@ class ConversionTests(unittest.TestCase):
         self.assertFalse(list(self.work.glob("*.tmp")), "temporary file left behind")
         return result
 
+    def test_jedec_checksums(self):
+        # Bit 0 is the low bit of its byte; unused bits in the last byte
+        # are zero. Prefix bytes outside STX/ETX are not transmitted data.
+        for device, count in (('PAL16L8', 2048), ('GAL22V10', 5892)):
+            total = ((count // 8) * 255 + ((1 << (count % 8)) - 1) - 1) & 65535
+            body = f'\x02{device}*QF{count}*F1*L0 0*C{total:04X}*\x03'.encode()
+            valid = b'programmer banner\r\n' + body + f'{sum(body) & 65535:04X}'.encode()
+            for label, data, succeeds in (
+                ('valid', valid, True),
+                ('disabled transmission', valid[:-4] + b'0000', True),
+                ('omitted transmission', valid[:-4], True),
+                ('bad transmission', valid[:-4] + b'FFFF', True),
+                ('bad fuse', body.replace(f'C{total:04X}'.encode(), b'C0000') + b'0000', True),
+                ('bad checksum syntax', body.replace(f'C{total:04X}'.encode(), b'CG123'), False),
+                ('short transmission', valid[:-4] + b'123', False),
+            ):
+                with self.subTest(device=device, label=label):
+                    self.input.write_bytes(data)
+                    self.output.write_bytes(PREVIOUS)
+                    result = self.run_converter()
+                    self.assertEqual(result.returncode, 0 if succeeds else 2, result.stderr)
+                    if label in ('bad transmission', 'bad fuse'):
+                        self.assertIn(b'checksum mismatch:', result.stderr)
+                    if not succeeds:
+                        self.assertEqual(self.output.read_bytes(), PREVIOUS)
+        # C0000 is a real fuse checksum, unlike the transmission sentinel.
+        self.input.write_bytes(VALID.replace(b'L0 0*', b'L0 0*C0000*'))
+        self.assertEqual(self.run_converter().returncode, 0)
+
     def test_success_replaces_existing_equations(self):
         self.output.write_bytes(PREVIOUS)
         result = self.run_converter()
