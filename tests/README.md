@@ -53,3 +53,11 @@ represent or that jed2pld rejects separately from mismatches.
 GitHub Actions runs the regular suite on Linux, macOS, and Windows, and runs
 sanitizers on Linux. Unix file size limit and permission tests are skipped on
 Windows; link tests skip when the host does not permit creating links.
+
+`galette_roundtrip.py` requires `GALETTE` or a `galette` executable on PATH.
+It assembles fixtures, decompiles them, compiles the emitted text unchanged,
+and compares decoded pin equations and user signatures. The four DIP GAL
+families, simple/complex/registered modes, feedback polarity, constants,
+and asynchronous controls are covered. CI installs galette 0.3.0 for this
+check. Its complex-mode fixtures explicitly configure disabled cells because
+galette 0.3.0 leaves AC1 clear on undeclared cells, which our decoder rejects.

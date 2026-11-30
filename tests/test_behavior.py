@@ -109,6 +109,19 @@ def main():
                         '-d', 'ATF22V100')
         check('unknown ATF family is rejected', result.returncode == 2)
 
+        result, _ = run(work, 'galette', 'QF5892*F0*L44 ' + '1' * 44 + '*',
+                        '--format=galette', device='GAL22V10')
+        generated = work / 'galette.pld'
+        check('galette backend writes its own source dialect',
+              result.returncode == 0 and generated.read_text().startswith('GAL22V10\n'))
+        result, _ = run(work, 'galetteunsupported', 'QF2048*F0*L0 0*', '--format=galette')
+        check('galette rejects unsupported PAL layouts', result.returncode == 2)
+        result, _ = run(work, 'galettefeedback',
+                        'QF2194*F1*L2193 0*L2120 0*L0 ' + '1' * 6 + '0' + '1' * 25 + '*',
+                        '--format=galette', device='GAL16V8')
+        check('galette rejects unrepresentable simple feedback',
+              result.returncode == 2 and 'simple-mode' in result.stderr)
+
         # PALCE16V8 uses the GAL16V8 layout.
         result, eqn = run(work, 'palce', 'QF2194*QP20*F1*L0 1*', device='PALCE16V8')
         check('PALCE16V8 is decoded as GAL16V8',
