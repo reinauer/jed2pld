@@ -39,6 +39,17 @@ with `-o`:
 ./jed2pld -o decoded.pld logic.jed
 ```
 
+Use `-o -` to write source to standard output, for example:
+
+```sh
+./jed2pld -o - logic.jed | less
+```
+
+Progress messages then go to standard error. Conversion completes before
+source is sent to standard output, so a decoding failure emits no partial
+source. Shell redirection can truncate a file before the program starts;
+use `-o filename` for the protected file-replacement behavior.
+
 For OPAL equations in `logic.eqn` instead:
 
 ```sh
