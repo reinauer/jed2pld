@@ -524,21 +524,20 @@ static int parse_unsigned(const char *text, char **end, unsigned *result)
     return 1;
 }
 
-/* JEDEC checksums contain exactly four hexadecimal digits. */
-static int parse_checksum(const char *p, const char *end, unsigned *value)
+/* Wellon may omit leading zeroes from its fuse checksum. */
+static int parse_checksum(const char *p, const char *end, unsigned *value, int min_digits)
 {
     while (p < end && isspace((unsigned char)*p))
         p++;
     unsigned n = 0;
-    for (int i = 0; i < 4; i++) {
-        if (p == end || !isxdigit((unsigned char)*p))
-            return 0;
+    int digits = 0;
+    for (; digits < 4 && p < end && isxdigit((unsigned char)*p); digits++) {
         n = (n << 4) | (unsigned)(isdigit((unsigned char)*p) ? *p - '0' : toupper((unsigned char)*p) - 'A' + 10);
         p++;
     }
     while (p < end && isspace((unsigned char)*p))
         p++;
-    if (p != end)
+    if (p != end || digits < min_digits)
         return 0;
     *value = n;
     return 1;
@@ -564,7 +563,7 @@ static int verify_checksums(const struct jedec *j, const char *buf, size_t lengt
     if (p == end)
         return 1; /* An omitted transmission checksum is allowed. */
     unsigned expected;
-    if (!parse_checksum(p, end, &expected)) {
+    if (!parse_checksum(p, end, &expected, 4)) {
         fputs("Invalid JEDEC transmission checksum.\n", errors);
         return 0;
     }
@@ -749,12 +748,54 @@ static int detect_from_metadata(char device[80], const char *buf, size_t length)
     return 1;
 }
 
+/* The Wellon header uses *20PL or *28PL as a package suffix and
+ * puts a QF0000 placeholder after the manufacturer line. Recognize only
+ * this header shape, so ordinary malformed QF fields still fail. */
+static const char *wellon_fields(const char *buf, const char *end, const char **device)
+{
+    const char *p = buf;
+    if (p == end || *p++ != '\002' || !starts_with_ignore_case(p, "MODEL: Wellon programmer"))
+        return NULL;
+    p += sizeof("MODEL: Wellon programmer") - 1;
+    if (*p != '\r' && *p != '\n')
+        return NULL;
+    while (p < end && (*p == '\r' || *p == '\n'))
+        p++;
+    if (!starts_with_ignore_case(p, "TYPE:GAL"))
+        return NULL;
+    p += sizeof("TYPE:GAL") - 1;
+    int v8 = starts_with_ignore_case(p, "16V8");
+    if (!v8 && !starts_with_ignore_case(p, "22V10"))
+        return NULL;
+    p += v8 ? 4 : 5;
+    if (*p == 'A' || *p == 'B')
+        p++;
+    if (!starts_with_ignore_case(p, v8 ? " *20PL" : " *28PL"))
+        return NULL;
+    p += sizeof(" *20PL") - 1;
+    if (*p != '\r' && *p != '\n')
+        return NULL;
+    while (p < end && (*p == '\r' || *p == '\n'))
+        p++;
+    if (!starts_with_ignore_case(p, "DM:"))
+        return NULL;
+    while (p < end && *p != '\r' && *p != '\n' && *p != '*')
+        p++;
+    while (p < end && (*p == '\r' || *p == '\n'))
+        p++;
+    if (!starts_with_ignore_case(p, "QF0000*"))
+        return NULL;
+    *device = v8 ? "GAL16V8" : "G22V10V";
+    return p + sizeof("QF0000*") - 1;
+}
+
 /* Read the fields after the header. Report the first fault and stop: QF/QP are checked as they are read, not after the
  * whole file. */
-static int parse_fields(struct jedec *j, const char *buf, size_t length, const char *device, const char *path)
+static int parse_fields(struct jedec *j, const char *buf, size_t length, const char *device, const char *path,
+                        const char *wellon)
 {
     const char *end = buf + length, *first_star = memchr(buf, '*', length);
-    const char *p = first_star ? first_star + 1 : buf;
+    const char *p = wellon ? wellon : first_star ? first_star + 1 : buf;
     char key_buffer[80];
     const char *key          = geometry_key(device, key_buffer);
     const struct geometry *g = find_geometry(device);
@@ -798,7 +839,7 @@ static int parse_fields(struct jedec *j, const char *buf, size_t length, const c
             }
         } else if (*q == 'C') {
             unsigned checksum;
-            if (!parse_checksum(q + 1, star, &checksum) ||
+            if (!parse_checksum(q + 1, star, &checksum, wellon ? 1 : 4) ||
                 (j->had_checksum && j->checksum != checksum)) {
                 fputs("Invalid or conflicting JEDEC fuse checksum.\n", errors);
                 return 0;
@@ -1092,13 +1133,17 @@ static const struct decoder *load_fuse_map(struct jedec *j, char device[80], con
     if (!strict_framing(buf, length))
         return NULL;
     scan_device(j, buf, length);
+    const char *wellon_device = NULL;
+    const char *wellon = strict ? NULL : wellon_fields(buf, buf + length, &wellon_device);
+    if (wellon)
+        snprintf(j->device, sizeof(j->device), "%s", wellon_device);
     if (device_arg)
         snprintf(j->device, sizeof(j->device), "%s", device_arg);
     snprintf(device, 80, "%s", j->device);
     for (char *c = device; *c; c++)
         *c = (char)toupper((unsigned char)*c);
     int known_device = canonicalize_device_name(device, device_arg == NULL);
-    if (!device_arg && detect_from_metadata(device, buf, length)) {
+    if (!device_arg && !wellon && detect_from_metadata(device, buf, length)) {
         if (known_device)
             report_warning(errors, "Warning: using %s from JEDEC metadata instead of header name %s.\n",
                     device, j->device);
@@ -1122,8 +1167,20 @@ static const struct decoder *load_fuse_map(struct jedec *j, char device[80], con
                     known_device ? device_library_key(device) : device);
         return NULL;
     }
-    if (!parse_fields(j, buf, length, device, path) || !finish_parse(j, device, path))
+    const struct geometry *wellon_geometry = wellon ? find_geometry(wellon_device) : NULL;
+    if (wellon_geometry) {
+        const struct geometry *selected = find_geometry(device);
+        if (!selected || selected->fuses != wellon_geometry->fuses || selected->pins != wellon_geometry->pins) {
+            fputs("The selected device does not match the Wellon header.\n", errors);
+            return NULL;
+        }
+    }
+    if (!parse_fields(j, buf, length, device, path, wellon) || !finish_parse(j, device, path))
         return NULL;
+    if (wellon_geometry && (j->count != wellon_geometry->fuses || j->max_written != j->count)) {
+        fputs("Incomplete Wellon fuse map.\n", errors);
+        return NULL;
+    }
     if (j->count > MAX_FUSES) {
         fprintf(errors, "Invalid JEDEC fuse map: %s\n", path);
         return NULL;
