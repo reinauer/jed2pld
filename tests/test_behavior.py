@@ -114,6 +114,13 @@ def main():
         generated = work / 'galette.pld'
         check('galette backend writes its own source dialect',
               result.returncode == 0 and generated.read_text().startswith('GAL22V10\n'))
+        result, _ = run(work, 'galetteconstant',
+                        'QF5892*F0*L44 ' + '1' * 44 + '*L88 01' + '1' * 42 + '*',
+                        '--format=galette', device='GAL22V10')
+        constant = work / 'galetteconstant.pld'
+        check('galette writes a sum containing a true term as bare VCC',
+              result.returncode == 0 and 'VCC + ' not in constant.read_text()
+              and ' = VCC;' in constant.read_text())
         result, _ = run(work, 'galetteunsupported', 'QF2048*F0*L0 0*', '--format=galette')
         check('galette rejects unsupported PAL layouts', result.returncode == 2)
         result, _ = run(work, 'galettefeedback',

@@ -14,6 +14,14 @@ static int never_true(const struct term *t)
 
 static void write_sum(FILE *out, const struct design *d, const struct sum *sum, const int feedback_flip[])
 {
+    /* Galette accepts VCC only as the entire right-hand side. */
+    for (int i = 0; i < sum->count; i++) {
+        const struct term *t = &d->term[sum_entry(d, sum, i)->term];
+        if (!t->count) {
+            fputs("VCC", out);
+            return;
+        }
+    }
     int written = 0;
     for (int i = 0; i < sum->count; i++) {
         const struct term *t = &d->term[sum_entry(d, sum, i)->term];
@@ -21,8 +29,6 @@ static void write_sum(FILE *out, const struct design *d, const struct sum *sum, 
             continue;
         if (written++)
             fputs(" + ", out);
-        if (!t->count)
-            fputs("VCC", out);
         for (int j = 0; j < t->count; j++)
             fprintf(out, "%s%sP%d", j ? " * " : "", t->lit[j].negated ^ feedback_flip[t->lit[j].pin] ? "/" : "",
                     t->lit[j].pin);
