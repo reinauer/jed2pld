@@ -72,6 +72,8 @@ def main():
             ('Device G20V8 converted from PAL20R6 JEDEC map', 2706, 24, 'GAL20V8'),
             ('PAL16L8', 2194, 20, 'GAL16V8'),
             ('\r\n20R4-15/-25\r\nUniversal programmer', 2560, 24, 'PAL20R4'),
+            ('\r\n20L8B/B-2/A/A-2/D\r\nUniversal programmer', 2560, 24, 'PAL20L8'),
+            ('\r\n20L8A/B\r\nUniversal programmer', 2560, 24, 'PAL20L8'),
             ('\r\n16L8-12/-15/-25', 2048, 20, 'PAL16L8'),
         )):
             result, eqn = run(work, f'detect{index}', f'QP{pins}*QF{count}*F1*L0 1*', device=header)

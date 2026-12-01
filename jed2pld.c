@@ -675,6 +675,19 @@ static int matches_metadata(const char *device, unsigned count, unsigned pins)
     return g && (!pins || pins == g->pins) && qf_is_valid(geometry_key(device, key), g, count);
 }
 
+/* Match a bare library name, optionally with an A or B revision suffix.
+ * Try the full name first so existing GAL package names keep their meaning. */
+static int bare_device_name(char candidate[80])
+{
+    if (find_geometry(candidate))
+        return 1;
+    size_t n = strlen(candidate);
+    if (n < 2 || (candidate[n - 1] != 'A' && candidate[n - 1] != 'B'))
+        return 0;
+    candidate[n - 1] = 0;
+    return find_geometry(candidate) != NULL;
+}
+
 /* Prefer a header part that fits QF/QP. PAL-to-GAL conversion headers often
  * mention both the new GAL and the original PAL. Bare part numbers are
  * accepted only as a complete token at the start of a header line. */
@@ -709,10 +722,7 @@ static int detect_from_metadata(char device[80], const char *buf, size_t length)
                 line--;
             if (line > buf && line[-1] != '\n' && line[-1] != '\r' && line[-1] != '\002')
                 continue;
-            int known = 0;
-            for (size_t i = 0; i < sizeof(geometries) / sizeof(geometries[0]); i++)
-                known |= !strcmp(candidate, geometries[i].name);
-            if (!known)
+            if (!bare_device_name(candidate))
                 continue;
         } else if (strncmp(candidate, "PAL", 3) && strncmp(candidate, "GAL", 3) &&
                    !(candidate[0] == 'G' && isdigit((unsigned char)candidate[1])))
