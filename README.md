@@ -29,6 +29,14 @@ make clean
 make CC=clang CFLAGS='-O2 -Wall -Wextra -std=c11'
 ```
 
+## Prebuilt binaries
+
+The [releases](https://github.com/reinauer/jed2pld/releases) carry
+`jed2pld` for Linux x86-64, macOS (one universal binary for Apple Silicon
+and Intel, macOS 11 or later, signed with Developer ID and notarized) and
+Windows x64, with a `SHA256SUMS` file. Every push builds the same archives
+as workflow artifacts.
+
 ## Quick start
 
 ```sh

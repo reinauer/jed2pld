@@ -2,8 +2,10 @@ name: Build and test
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -12,7 +14,7 @@ jobs:
   unix:
     name: ${{ matrix.os }} / ${{ matrix.compiler }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -20,28 +22,145 @@ jobs:
           - os: ubuntu-latest
             compiler: gcc
             python: '3.10'
+            platform: linux-x86_64
           - os: ubuntu-latest
             compiler: clang
             python: '3.x'
+          # One universal binary for Apple Silicon and Intel Macs.
           - os: macos-latest
             compiler: clang
             python: '3.x'
+            platform: macos-universal
+            arch_cflags: -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
+    env:
+      # Developer ID signing and notarization run whenever the signing
+      # secrets are available: pushes, manual runs, releases and pull
+      # requests from branches of this repository. Pull requests from forks
+      # get no secrets and stay ad-hoc signed.
+      SIGN_MACOS: ${{ startsWith(matrix.os, 'macos') && secrets.MACOS_CERTIFICATE_P12_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Build and test
-        run: make test CC=${{ matrix.compiler }} CFLAGS='-O2 -Wall -Wextra -Werror -std=c11'
+        run: make test CC=${{ matrix.compiler }} CFLAGS='-O2 -Wall -Wextra -Werror -std=c11 ${{ matrix.arch_cflags }}'
       - name: Verify version revision
         run: ./jed2pld --version | grep -F -- "-$(git rev-parse --short HEAD) ["
+      - name: Verify universal binary
+        if: matrix.platform == 'macos-universal'
+        run: |
+          set -euo pipefail
+          lipo jed2pld -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do
+            minimum=$(otool -arch "$arch" -l jed2pld | awk '$1 == "minos" { print $2 }')
+            test "$minimum" = 11.0
+          done
+
+      - name: Import signing identity
+        if: env.SIGN_MACOS == 'true'
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY_P8_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/jed2pld-signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          certificate="$RUNNER_TEMP/jed2pld-signing.p12"
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -f pkcs12 \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$certificate"
+          # The export holds only the leaf certificate; add its issuer.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" \
+            https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain" || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/Developer ID Application/ { print $2; exit }')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::MACOS_CERTIFICATE_P12_BASE64 holds no Developer ID Application identity"
+            exit 1
+          fi
+          {
+            echo "JED2PLD_CODESIGN_IDENTITY=$identity"
+            echo "JED2PLD_SIGNING_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
+          if [[ -n "$MACOS_NOTARY_KEY_P8_BASE64" ]]; then
+            key="$RUNNER_TEMP/jed2pld-notary-key.p8"
+            printf '%s' "$MACOS_NOTARY_KEY_P8_BASE64" | base64 --decode > "$key"
+            {
+              echo "JED2PLD_NOTARY_KEY=$key"
+              echo "JED2PLD_NOTARY_KEY_ID=$MACOS_NOTARY_KEY_ID"
+              echo "JED2PLD_NOTARY_ISSUER=$MACOS_NOTARY_ISSUER_ID"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::MACOS_NOTARY_KEY_P8_BASE64 is not set; jed2pld is signed but not notarized"
+          fi
+
+      # Sign with Developer ID (hardened runtime) and notarize. A bare
+      # program cannot be stapled; Gatekeeper finds the ticket online.
+      - name: Sign and notarize
+        if: env.SIGN_MACOS == 'true'
+        run: |
+          set -euo pipefail
+          codesign --force --sign "$JED2PLD_CODESIGN_IDENTITY" --options runtime --timestamp jed2pld
+          codesign --verify --strict jed2pld
+          codesign -dvv jed2pld 2>&1 | grep '^Authority=Developer ID Application' >/dev/null
+          ./jed2pld --version
+          if [[ -n "${JED2PLD_NOTARY_KEY:-}" ]]; then
+            submission="$RUNNER_TEMP/jed2pld-notary.zip"
+            ditto -c -k jed2pld "$submission"
+            reply=$(xcrun notarytool submit "$submission" --key "$JED2PLD_NOTARY_KEY" \
+              --key-id "$JED2PLD_NOTARY_KEY_ID" --issuer "$JED2PLD_NOTARY_ISSUER" \
+              --wait --output-format json)
+            echo "$reply"
+            if [[ "$(jq -r .status <<<"$reply")" != Accepted ]]; then
+              xcrun notarytool log "$(jq -r .id <<<"$reply")" --key "$JED2PLD_NOTARY_KEY" \
+                --key-id "$JED2PLD_NOTARY_KEY_ID" --issuer "$JED2PLD_NOTARY_ISSUER" || true
+              exit 1
+            fi
+          fi
+
       - name: Package binary
-        run: tar -czf jed2pld.tar.gz jed2pld README.md
+        if: matrix.platform
+        env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="git-${GITHUB_SHA:0:12}"
+          fi
+          version="${version//\//-}"
+          package="jed2pld-${version}-${PACKAGE_PLATFORM}"
+          mkdir -p "package/$package" dist
+          cp jed2pld README.md "package/$package/"
+          tar -C package -czf "dist/$package.tar.gz" "$package"
+          tar -tzf "dist/$package.tar.gz"
       - uses: actions/upload-artifact@v7
+        if: matrix.platform
         with:
-          name: jed2pld-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.compiler }}
-          path: jed2pld.tar.gz
+          name: jed2pld-${{ matrix.platform }}
+          path: dist/*.tar.gz
           if-no-files-found: error
+
+      - name: Remove signing keychain
+        if: always() && env.SIGN_MACOS == 'true'
+        run: |
+          if [[ -n "${JED2PLD_SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$JED2PLD_SIGNING_KEYCHAIN" || true
+          fi
+          rm -f "$RUNNER_TEMP/jed2pld-notary-key.p8"
 
   windows:
     name: Windows / MinGW GCC
@@ -56,6 +175,8 @@ jobs:
           install: >-
             git
             make
+            unzip
+            zip
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
       - name: Build and test
@@ -64,10 +185,25 @@ jobs:
       - name: Verify version revision
         shell: msys2 {0}
         run: ./jed2pld.exe --version | grep -F -- "-$(git rev-parse --short HEAD) ["
+      - name: Package binary
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="git-${GITHUB_SHA:0:12}"
+          fi
+          version="${version//\//-}"
+          package="jed2pld-${version}-windows-x86_64"
+          mkdir -p "package/$package" dist
+          cp jed2pld.exe README.md "package/$package/"
+          (cd package && zip -r "../dist/$package.zip" "$package")
+          unzip -l "dist/$package.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: jed2pld-windows-x64
-          path: jed2pld.exe
+          name: jed2pld-windows-x86_64
+          path: dist/*.zip
           if-no-files-found: error
 
   sanitizers:
