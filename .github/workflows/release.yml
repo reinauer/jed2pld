@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+    # The macOS binary is signed and notarized with the signing secrets.
+    secrets: inherit
+
+  release:
+    name: Publish tagged binaries
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download binary archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jed2pld-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/jed2pld-*.tar.gz dist/jed2pld-*.zip)
+          if [[ ${#archives[@]} -ne 3 ]]; then
+            echo "Expected the Linux, macOS and Windows archives, found: ${archives[*]}" >&2
+            exit 1
+          fi
+          (cd dist && sha256sum jed2pld-*.tar.gz jed2pld-*.zip > SHA256SUMS)
+          cat dist/SHA256SUMS
+          # A release that already exists (for example with written notes)
+          # keeps its notes and gets the archives.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${archives[@]}" dist/SHA256SUMS --clobber
+          else
+            flags=(--draft --verify-tag --generate-notes)
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" "${archives[@]}" dist/SHA256SUMS "${flags[@]}"
+          fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false
